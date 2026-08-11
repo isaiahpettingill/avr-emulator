@@ -204,7 +204,7 @@ fn all_address_modes_and_ramp_addresses_execute() {
 }
 
 #[test]
-fn branches_use_pc_plus_one_and_com_sets_half_carry() {
+fn branches_use_pc_plus_one_and_com_preserves_half_carry() {
     let mut cpu = Cpu::new(Profile::avre());
     let mut program = Program::new();
     let mut data = Data::new();
@@ -226,7 +226,7 @@ fn branches_use_pc_plus_one_and_com_sets_half_carry() {
 
     cpu.set_pc(0);
     cpu.set_register(0, 0);
-    cpu.set_sreg(0);
+    cpu.set_sreg(FLAG_H);
     run(
         0x9400,
         Profile::avre(),
@@ -553,4 +553,101 @@ fn des_is_pure_rust_and_round_indexed() {
         false,
     );
     assert_ne!(a, b);
+}
+
+#[test]
+fn subtraction_and_compare_set_zero_for_zero_results() {
+    let mut cpu = Cpu::new(Profile::avre());
+    let mut program = Program::new();
+    let mut data = Data::new();
+    let mut io = Io::new();
+    let mut hooks = Hooks::new();
+
+    for (word, register, value) in [(0x1811, 1, 0x55), (0x5001, 16, 1), (0x3001, 16, 1)] {
+        cpu.set_register(register, value);
+        cpu.set_sreg(0);
+        program.words[0] = word;
+        cpu.set_pc(0);
+        cpu.step(&mut program, &mut data, &mut io, &mut hooks)
+            .unwrap();
+        assert_ne!(
+            cpu.sreg() & FLAG_Z,
+            0,
+            "word {word:04x} sreg={:02x} register={:02x}",
+            cpu.sreg(),
+            cpu.register(register),
+        );
+    }
+
+    cpu.set_register(16, 1);
+    cpu.set_register(17, 1);
+    cpu.set_sreg(0);
+    program.words[0] = 0x1411;
+    cpu.set_pc(0);
+    cpu.step(&mut program, &mut data, &mut io, &mut hooks)
+        .unwrap();
+    assert_ne!(cpu.sreg() & FLAG_Z, 0);
+}
+
+#[test]
+fn original_avr_supports_adiw_and_com_preserves_half_carry() {
+    assert!(decode(0x9600, Profile::avre()).is_ok());
+
+    let mut cpu = Cpu::new(Profile::avre());
+    let mut program = Program::new();
+    let mut data = Data::new();
+    let mut io = Io::new();
+    let mut hooks = Hooks::new();
+    cpu.set_register(0, 0);
+    cpu.set_sreg(FLAG_H);
+    program.words[0] = 0x9400;
+    cpu.step(&mut program, &mut data, &mut io, &mut hooks)
+        .unwrap();
+    assert_eq!(cpu.sreg() & FLAG_H, FLAG_H);
+}
+
+#[test]
+fn ramp_x_extends_pointer_addresses_and_updates_on_wrap() {
+    struct WideData {
+        expected: u32,
+        value: u8,
+    }
+    impl DataBus for WideData {
+        fn read(&mut self, address: u32) -> u8 {
+            if address == self.expected {
+                self.value
+            } else {
+                0
+            }
+        }
+        fn write(&mut self, _address: u32, _value: u8) {}
+    }
+
+    let mut cpu = Cpu::new(Profile::avre_plus());
+    let mut program = Program::new();
+    let mut data = WideData {
+        expected: 0x10000,
+        value: 0x5a,
+    };
+    let mut io = Io::new();
+    let mut hooks = Hooks::new();
+    cpu.set_ramp_x(1);
+    cpu.set_register(26, 0);
+    cpu.set_register(27, 0);
+    program.words[0] = 0x901c;
+    cpu.step(&mut program, &mut data, &mut io, &mut hooks)
+        .unwrap();
+    assert_eq!(cpu.register(1), 0x5a);
+
+    cpu.set_ramp_x(0x12);
+    cpu.set_register(26, 0xff);
+    cpu.set_register(27, 0xff);
+    data.expected = 0x12ffff;
+    data.value = 0xa5;
+    program.words[0] = 0x901d;
+    cpu.set_pc(0);
+    cpu.step(&mut program, &mut data, &mut io, &mut hooks)
+        .unwrap();
+    assert_eq!(cpu.register(1), 0xa5);
+    assert_eq!(cpu.ramp_x(), 0x13);
 }

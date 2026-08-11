@@ -245,7 +245,8 @@ impl Profile {
             return false;
         }
         match kind {
-            OpcodeKind::Adiw | OpcodeKind::Sbiw | OpcodeKind::Movw => self.core != CoreProfile::Avr,
+            OpcodeKind::Adiw | OpcodeKind::Sbiw => true,
+            OpcodeKind::Movw => self.core != CoreProfile::Avr,
             OpcodeKind::Mul
             | OpcodeKind::Muls
             | OpcodeKind::Mulsu

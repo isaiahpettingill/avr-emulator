@@ -329,7 +329,8 @@ impl Cpu {
                 let result = !self.get(instruction.fields.rd);
                 self.set(instruction.fields.rd, result);
                 self.logic_flags(result);
-                self.sreg |= FLAG_H | FLAG_C;
+                // COM defines C but leaves H unchanged.
+                self.sreg |= FLAG_C;
             }
             OpcodeKind::Neg => {
                 let old = self.get(instruction.fields.rd);
@@ -666,7 +667,12 @@ impl Cpu {
         self.sreg = set_flag(self.sreg, FLAG_Z, result == 0 && (!preserve_z || old_z));
     }
     fn sub_flags(&mut self, d: u8, r: u8, borrow: bool, result: u8, preserve_z: bool) {
-        self.sub_flags_with_z(d, r, borrow, result, preserve_z && self.sreg & FLAG_Z != 0);
+        let old_z = if preserve_z {
+            self.sreg & FLAG_Z != 0
+        } else {
+            true
+        };
+        self.sub_flags_with_z(d, r, borrow, result, old_z);
     }
     fn sub_flags_with_z(&mut self, d: u8, r: u8, borrow: bool, result: u8, old_z: bool) {
         let full_r = r as u16 + borrow as u16;
@@ -680,23 +686,17 @@ impl Cpu {
         self.sreg = set_flag(self.sreg, FLAG_S, (result & 0x80 != 0) ^ v);
         self.sreg = set_flag(self.sreg, FLAG_Z, result == 0 && old_z);
     }
-    fn sub_immediate(&mut self, rd: u8, immediate: u8, old_z: bool) {
+    fn sub_immediate(&mut self, rd: u8, immediate: u8, preserve_z: bool) {
         let d = self.get(rd);
-        let result = d
-            .wrapping_sub(immediate)
-            .wrapping_sub((self.sreg & FLAG_C != 0) as u8);
+        let borrow = self.sreg & FLAG_C != 0;
+        let result = d.wrapping_sub(immediate).wrapping_sub(borrow as u8);
         self.set(rd, result);
-        self.sub_flags_with_z(
-            d,
-            immediate,
-            self.sreg & FLAG_C != 0,
-            result,
-            if old_z {
-                self.sreg & FLAG_Z != 0
-            } else {
-                false
-            },
-        );
+        let old_z = if preserve_z {
+            self.sreg & FLAG_Z != 0
+        } else {
+            true
+        };
+        self.sub_flags_with_z(d, immediate, borrow, result, old_z);
     }
     fn neg_flags(&mut self, old: u8, result: u8) {
         self.sreg = set_flag(self.sreg, FLAG_H, result & 0x08 != 0 || old & 0x08 != 0);
@@ -821,21 +821,31 @@ impl Cpu {
         }
     }
     fn pointer_address(&self, mode: AddressMode) -> (u32, u8, bool) {
-        let (pair, ramp, pre, post) = match mode {
-            AddressMode::X => (26, self.ramp_x, false, false),
-            AddressMode::XPostIncrement => (26, self.ramp_x, false, true),
-            AddressMode::XPreDecrement => (26, self.ramp_x, true, false),
-            AddressMode::Y => (28, self.ramp_y, false, false),
-            AddressMode::YPostIncrement => (28, self.ramp_y, false, true),
-            AddressMode::YPreDecrement => (28, self.ramp_y, true, false),
-            AddressMode::Z => (30, self.ramp_z, false, false),
-            AddressMode::ZPostIncrement => (30, self.ramp_z, false, true),
-            AddressMode::ZPreDecrement => (30, self.ramp_z, true, false),
-            AddressMode::YDisplacement(_) => (28, self.ramp_y, false, false),
-            AddressMode::ZDisplacement(_) => (30, self.ramp_z, false, false),
+        let (pair, ramp, use_ramp, pre, post) = match mode {
+            AddressMode::X => (26, self.ramp_x, self.profile.has_ramp_x(), false, false),
+            AddressMode::XPostIncrement => {
+                (26, self.ramp_x, self.profile.has_ramp_x(), false, true)
+            }
+            AddressMode::XPreDecrement => (26, self.ramp_x, self.profile.has_ramp_x(), true, false),
+            AddressMode::Y => (28, self.ramp_y, self.profile.has_ramp_y(), false, false),
+            AddressMode::YPostIncrement => {
+                (28, self.ramp_y, self.profile.has_ramp_y(), false, true)
+            }
+            AddressMode::YPreDecrement => (28, self.ramp_y, self.profile.has_ramp_y(), true, false),
+            AddressMode::Z => (30, self.ramp_z, self.profile.has_ramp_z(), false, false),
+            AddressMode::ZPostIncrement => {
+                (30, self.ramp_z, self.profile.has_ramp_z(), false, true)
+            }
+            AddressMode::ZPreDecrement => (30, self.ramp_z, self.profile.has_ramp_z(), true, false),
+            AddressMode::YDisplacement(_) => {
+                (28, self.ramp_y, self.profile.has_ramp_y(), false, false)
+            }
+            AddressMode::ZDisplacement(_) => {
+                (30, self.ramp_z, self.profile.has_ramp_z(), false, false)
+            }
         };
         let base = self.pair(pair)
-            | if self.profile.data_address_bits() > 16 && ramp != 0 {
+            | if self.profile.data_address_bits() > 16 && use_ramp {
                 (ramp as u32) << 16
             } else {
                 0

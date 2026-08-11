@@ -2,7 +2,7 @@
 
 [package]
 name = "avr-emulator"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A profile-driven, embeddable AVR CPU emulator"
 license = "BSD-3-Clause"
