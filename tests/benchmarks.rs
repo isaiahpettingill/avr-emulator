@@ -40,6 +40,7 @@ impl IoBus for Io {
 }
 
 #[test]
+#[ignore = "throughput benchmark"]
 fn deterministic_decode_and_execute_benchmark() {
     let start = Instant::now();
     let mut decode_checksum = 0u64;
